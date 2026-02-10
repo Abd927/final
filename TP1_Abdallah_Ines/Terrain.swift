@@ -1,10 +1,11 @@
 import SpriteKit
 
 final class Terrain: SKNode {
-    private let largeurBloc: CGFloat = 60
+    private var largeurBloc: CGFloat = 60
+    private lazy var terrainTexture: SKTexture = SKTexture(imageNamed: "terrain")
     private let hauteurMinRatio: CGFloat = 0.05   // 5% of scene height
     private let hauteurMaxRatio: CGFloat = 0.25   // 25% of scene height (half of the half)
-    private let vitesse: CGFloat = 220            // match scene scrolling speed
+    var vitesse: CGFloat = 220                    // configurable scrolling speed
     private let nombreBlocs = 40                  // enough to cover and recycle smoothly
 
     private(set) var blocs: [SKSpriteNode] = []
@@ -34,13 +35,20 @@ final class Terrain: SKNode {
         // Create enough blocks to cover width and allow recycling
         let neededBlocks = max(nombreBlocs, Int(ceil(scene.size.width / largeurBloc)) + 5)
         for i in 0..<neededBlocks {
-            let hauteur = CGFloat.random(in: hauteurMin...hauteurMax)
-            let bloc = SKSpriteNode(color: .brown, size: CGSize(width: largeurBloc, height: hauteur))
+            let maxTargetHeight = scene.size.height * 0.20
+            let minTargetHeight = max(20, scene.size.height * hauteurMinRatio)
+            let targetHeight = CGFloat.random(in: minTargetHeight...maxTargetHeight)
+            
+            let bloc = SKSpriteNode(texture: terrainTexture)
+            let nativeSize = terrainTexture.size()
+            let uniformScale = targetHeight / nativeSize.height
+            bloc.setScale(uniformScale)
             bloc.anchorPoint = CGPoint(x: 0, y: 0)
-            bloc.position = CGPoint(x: scene.frame.minX + CGFloat(i) * largeurBloc, y: baseY)
+            let previousMaxX = i == 0 ? scene.frame.minX : (blocs.last?.position.x ?? scene.frame.minX) + (blocs.last?.size.width ?? 0)
+            bloc.position = CGPoint(x: previousMaxX, y: baseY)
             
             // Physics: static ground blocks
-            let body = SKPhysicsBody(rectangleOf: bloc.size, center: CGPoint(x: largeurBloc/2, y: hauteur/2))
+            let body = SKPhysicsBody(rectangleOf: CGSize(width: bloc.size.width, height: targetHeight), center: CGPoint(x: bloc.size.width/2, y: targetHeight/2))
             body.isDynamic = false
             body.affectedByGravity = false
             // Use GameScene.PhysicsCategory if available; otherwise set default categories
@@ -65,7 +73,7 @@ final class Terrain: SKNode {
         let deplacement = vitesse * CGFloat(dt)
         for bloc in blocs {
             bloc.position.x -= deplacement
-            if bloc.position.x + largeurBloc < scene.frame.minX {
+            if bloc.position.x + bloc.size.width < scene.frame.minX {
                 recycler(bloc: bloc, in: scene)
             }
         }
@@ -75,14 +83,18 @@ final class Terrain: SKNode {
         let sceneHeight = scene.size.height
         let hauteurMin = max(20, sceneHeight * hauteurMinRatio)
         let hauteurMax = max(hauteurMin, sceneHeight * hauteurMaxRatio)
-        let nouvelleHauteur = CGFloat.random(in: hauteurMin...hauteurMax)
         
-        bloc.size = CGSize(width: largeurBloc, height: nouvelleHauteur)
+        let maxTargetHeight = scene.size.height * 0.15
+        let minTargetHeight = max(20, scene.size.height * hauteurMinRatio)
+        let targetHeight = CGFloat.random(in: minTargetHeight...maxTargetHeight)
+        let nativeSize = terrainTexture.size()
+        let uniformScale = targetHeight / nativeSize.height
+        bloc.setScale(uniformScale)
         bloc.anchorPoint = CGPoint(x: 0, y: 0)
         bloc.position.y = baseY
         
-        // Recreate static physics body with new size
-        let body = SKPhysicsBody(rectangleOf: bloc.size, center: CGPoint(x: largeurBloc/2, y: nouvelleHauteur/2))
+        // Recreate static physics body with the visually scaled size
+        let body = SKPhysicsBody(rectangleOf: CGSize(width: bloc.size.width, height: targetHeight), center: CGPoint(x: bloc.size.width/2, y: targetHeight/2))
         body.isDynamic = false
         body.affectedByGravity = false
         if let physicsCategoryGround = (NSClassFromString("GameScene") as? AnyObject.Type)?
@@ -98,7 +110,7 @@ final class Terrain: SKNode {
         bloc.physicsBody = body
         
         // Place to the right of the farthest block
-        let dernierMaxX = blocs.map { $0.position.x + largeurBloc }.max() ?? scene.frame.minX
+        let dernierMaxX = blocs.map { $0.position.x + $0.size.width }.max() ?? scene.frame.minX
         bloc.position.x = dernierMaxX
     }
 }
