@@ -45,6 +45,7 @@ class GameScene: SKScene, SKPhysicsContactDelegate {
     private var hearts: [SKSpriteNode] = []
     private var lives: Int = 3
     private var isGameOver = false
+    private var rocketHitCooldown = false
     
     override func didMove(to view: SKView) {
         // Ensure the scene size matches the SKView size on first presentation
@@ -72,6 +73,7 @@ class GameScene: SKScene, SKPhysicsContactDelegate {
         
         positionRocketOnLeft()
         score = 0
+        updateScoreLabel()
         isGameOver = false
         
         // Hearts (lives) UI - top right
@@ -138,13 +140,13 @@ class GameScene: SKScene, SKPhysicsContactDelegate {
             label.name = "scoreLabel"
             label.fontSize = 20
             label.fontColor = .white
-            label.horizontalAlignmentMode = .right
+            label.horizontalAlignmentMode = .left
             label.verticalAlignmentMode = .top
-            label.position = CGPoint(x: frame.maxX - 12, y: frame.maxY - 12)
+            label.position = CGPoint(x: frame.minX + 12, y: frame.maxY - 12)
+            label.zPosition = 100
             addChild(label)
             scoreLabel = label
         }
-        score += 1
         scoreLabel.text = "Score: \(score)"
     }
     
@@ -159,17 +161,22 @@ class GameScene: SKScene, SKPhysicsContactDelegate {
         sprite.zPosition = 0
         sprite.isHidden = true
         // Force exact dimensions for consistency across runs
-        let targetSize = CGSize(width: 150, height: 150)
+        let targetSize = CGSize(width: 110, height: 150)
         sprite.size = targetSize
         addChild(sprite)
         // Physics on the scaled sprite
-        sprite.physicsBody = SKPhysicsBody(texture: sprite.texture!, size: sprite.size)
-        sprite.physicsBody?.isDynamic = true
-        sprite.physicsBody?.affectedByGravity = false
-        sprite.physicsBody?.allowsRotation = false
-        sprite.physicsBody?.categoryBitMask = PhysicsCategory.rocket
-        sprite.physicsBody?.collisionBitMask = PhysicsCategory.ground
-        sprite.physicsBody?.contactTestBitMask = PhysicsCategory.ground | PhysicsCategory.fuse
+        let hitboxSize = CGSize(width: sprite.size.width * 0.9, height: sprite.size.height * 0.9)
+        sprite.physicsBody = SKPhysicsBody(rectangleOf: hitboxSize)
+        guard let body = sprite.physicsBody else { return }
+        body.isDynamic = true
+        body.affectedByGravity = false
+        body.allowsRotation = false
+        body.usesPreciseCollisionDetection = true
+        body.linearDamping = 0.0
+        body.angularDamping = 0.0
+        body.categoryBitMask = PhysicsCategory.rocket
+        body.collisionBitMask = PhysicsCategory.ground
+        body.contactTestBitMask = PhysicsCategory.ground | PhysicsCategory.fuse
         self.rocket = sprite
 
         // Position immediately if terrain exists, otherwise set a provisional left-center position
@@ -223,10 +230,11 @@ class GameScene: SKScene, SKPhysicsContactDelegate {
         let endX = frame.minX - fusee.size.width / 2
         fusee.position = CGPoint(x: startX, y: y)
         
-        // Physics for fuse
-        fusee.physicsBody = SKPhysicsBody(texture: fusee.texture!, size: fusee.size)
+        // Physics for fuse (rectangular, precise)
+        fusee.physicsBody = SKPhysicsBody(rectangleOf: fusee.size)
         fusee.physicsBody?.isDynamic = true
         fusee.physicsBody?.affectedByGravity = false
+        fusee.physicsBody?.usesPreciseCollisionDetection = true
         fusee.physicsBody?.categoryBitMask = PhysicsCategory.fuse
         fusee.physicsBody?.collisionBitMask = 0 // no physical collision response
         fusee.physicsBody?.contactTestBitMask = PhysicsCategory.fireball | PhysicsCategory.rocket
@@ -353,7 +361,7 @@ class GameScene: SKScene, SKPhysicsContactDelegate {
         boom.position = position
         addChild(boom)
         boom.run(.sequence([
-            .wait(forDuration: 1.0),
+            .wait(forDuration: 0.70),
             .removeFromParent()
         ]))
     }
@@ -463,31 +471,41 @@ class GameScene: SKScene, SKPhysicsContactDelegate {
         }
         lastUpdateTime = currentTime
         
-        var dy: CGFloat = 0
-        if isMovingUp { dy -= 1 }
-        if isMovingDown { dy += 1 }
-        
-        var dx: CGFloat = 0
-        if isMovingLeft { dx -= 1 }
-        if isMovingRight { dx += 1 }
-        
-        if dy != 0 {
-            rocket.position.y += dy * moveSpeed * dt
-        }
-        if dx != 0 {
-            rocket.position.x += dx * moveSpeed * dt
-        }
+        // Physics-based control: set velocity instead of manually changing position
+        var vy: CGFloat = 0
+        if isMovingUp { vy += moveSpeed }
+        if isMovingDown { vy -= moveSpeed }
 
-        // Clamp rocket only to the top of the screen
+        var vx: CGFloat = 0
+        if isMovingLeft { vx -= moveSpeed }
+        if isMovingRight { vx += moveSpeed }
+
+        rocket.physicsBody?.velocity = CGVector(dx: vx, dy: vy)
+
+        // Soft clamp to screen bounds to avoid leaving the visible area
         let halfHeight = rocket.frame.size.height / 2
-        let topLimit = frame.maxY
-        rocket.position.y = min(rocket.position.y, topLimit)
-
         let halfWidth = rocket.frame.size.width / 2
-        let leftLimit = frame.minX + halfWidth
-        let rightLimit = frame.maxX - halfWidth
-        rocket.position.x = min(max(rocket.position.x, leftLimit), rightLimit)
-        
+        let minX = frame.minX + halfWidth
+        let maxX = frame.maxX - halfWidth
+        let minY = frame.minY + halfHeight
+        let maxY = frame.maxY - halfHeight
+
+        if rocket.position.x < minX {
+            rocket.position.x = minX
+            if let v = rocket.physicsBody?.velocity, v.dx < 0 { rocket.physicsBody?.velocity.dx = 0 }
+        } else if rocket.position.x > maxX {
+            rocket.position.x = maxX
+            if let v = rocket.physicsBody?.velocity, v.dx > 0 { rocket.physicsBody?.velocity.dx = 0 }
+        }
+
+        if rocket.position.y < minY {
+            rocket.position.y = minY
+            if let v = rocket.physicsBody?.velocity, v.dy < 0 { rocket.physicsBody?.velocity.dy = 0 }
+        } else if rocket.position.y > maxY {
+            rocket.position.y = maxY
+            if let v = rocket.physicsBody?.velocity, v.dy > 0 { rocket.physicsBody?.velocity.dy = 0 }
+        }
+
         terrain?.avancerTerrain(deltaTime: TimeInterval(dt), in: self)
     }
 
@@ -495,53 +513,104 @@ class GameScene: SKScene, SKPhysicsContactDelegate {
         let a = contact.bodyA.categoryBitMask
         let b = contact.bodyB.categoryBitMask
         let mask = a | b
+
         if mask == (PhysicsCategory.fireball | PhysicsCategory.fuse) {
-            // Determine which node is the fuse
+            // Identify the fuse node
+            let fuseNode: SKNode?
             if a == PhysicsCategory.fuse {
-                contact.bodyA.node?.removeFromParent()
+                fuseNode = contact.bodyA.node
             } else if b == PhysicsCategory.fuse {
-                contact.bodyB.node?.removeFromParent()
+                fuseNode = contact.bodyB.node
+            } else {
+                fuseNode = nil
             }
-            // Explosion effect at contact point
-            showExplosion(at: contact.contactPoint)
-            score += 1
-            updateScoreLabel()
+
+            if let fuse = fuseNode {
+                // Debounce scoring: only once per fuse
+                if fuse.userData?[("scored")] as? Bool == true {
+                    return
+                } else {
+                    if fuse.userData == nil { fuse.userData = NSMutableDictionary() }
+                    fuse.userData?["scored"] = true
+                }
+
+                // Remove the fuse and score once
+                fuse.removeFromParent()
+                showExplosion(at: contact.contactPoint)
+                score += 10
+                updateScoreLabel()
+            }
         }
         if mask == (PhysicsCategory.cookie | PhysicsCategory.fuse) {
-            // remove the fuse on hit and optionally remove the cookie
+            // Identify fuse and cookie nodes
+            let fuseNode: SKNode?
+            let cookieNode: SKNode?
             if a == PhysicsCategory.fuse {
-                contact.bodyA.node?.removeFromParent()
-            } else if b == PhysicsCategory.fuse {
-                contact.bodyB.node?.removeFromParent()
+                fuseNode = contact.bodyA.node
+                cookieNode = contact.bodyB.node
+            } else {
+                fuseNode = contact.bodyB.node
+                cookieNode = contact.bodyA.node
             }
-            // Optionally remove the cookie after impact
-            if a == PhysicsCategory.cookie {
-                contact.bodyA.node?.removeFromParent()
-            } else if b == PhysicsCategory.cookie {
-                contact.bodyB.node?.removeFromParent()
+
+            if let fuse = fuseNode {
+                // Debounce scoring on the fuse
+                if fuse.userData?[("scored")] as? Bool == true {
+                    return
+                } else {
+                    if fuse.userData == nil { fuse.userData = NSMutableDictionary() }
+                    fuse.userData?["scored"] = true
+                }
+
+                // Remove fuse once and optionally remove the cookie
+                fuse.removeFromParent()
+                cookieNode?.removeFromParent()
+
+                showExplosion(at: contact.contactPoint)
+                score += 10
+                updateScoreLabel()
             }
-            // Explosion effect at contact point
-            showExplosion(at: contact.contactPoint)
-            score += 1
-            updateScoreLabel()
         }
         if mask == (PhysicsCategory.rocket | PhysicsCategory.coin) {
-            // remove the coin and increment score
+            // Identify the coin node
+            let coinNode: SKNode?
             if a == PhysicsCategory.coin {
-                contact.bodyA.node?.removeFromParent()
+                coinNode = contact.bodyA.node
             } else if b == PhysicsCategory.coin {
-                contact.bodyB.node?.removeFromParent()
+                coinNode = contact.bodyB.node
+            } else {
+                coinNode = nil
             }
-            score += 1
-            updateScoreLabel()
+
+            if let coin = coinNode {
+                // Debounce scoring: only once per coin
+                if coin.userData?[("scored")] as? Bool == true {
+                    return
+                } else {
+                    if coin.userData == nil { coin.userData = NSMutableDictionary() }
+                    coin.userData?["scored"] = true
+                }
+
+                // Remove the coin and add score once
+                coin.removeFromParent()
+                score += 5
+                updateScoreLabel()
+            }
         }
         if mask == (PhysicsCategory.rocket | PhysicsCategory.fuse) {
+            // Debounce: handle only one collision within a short cooldown window
+            if rocketHitCooldown {
+                return
+            }
+            rocketHitCooldown = true
+
             // remove the fuse to avoid multiple hits
             if a == PhysicsCategory.fuse {
                 contact.bodyA.node?.removeFromParent()
             } else if b == PhysicsCategory.fuse {
                 contact.bodyB.node?.removeFromParent()
             }
+
             // lose one life: change the rightmost intact heart to broke
             if lives > 0 {
                 lives -= 1
@@ -549,9 +618,20 @@ class GameScene: SKScene, SKPhysicsContactDelegate {
                     hearts[lives].texture = SKTexture(imageNamed: "broke")
                 }
             }
+
+            // Explosion effect at contact point
+            showExplosion(at: contact.contactPoint)
+
             if lives <= 0 {
                 triggerGameOver()
             }
+
+            // Re-enable collision handling after a short cooldown
+            let cooldown: TimeInterval = 0.3
+            run(.sequence([
+                .wait(forDuration: cooldown),
+                .run { [weak self] in self?.rocketHitCooldown = false }
+            ]))
         }
     }
     
@@ -568,4 +648,5 @@ class GameScene: SKScene, SKPhysicsContactDelegate {
         self.view?.presentScene(gameOver, transition: transition)
     }
 }
+
 
